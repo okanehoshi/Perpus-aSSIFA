@@ -226,7 +226,7 @@ private fun LibraryPage(docs: List<SourceDoc>, onImport: () -> Unit) {
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 20.dp)) {
                 items(visible, key = { it.file.name }) { doc ->
-                    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(14.dp)) {
+                    Card(onClick = { opened = doc }, colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(14.dp)) {
                         Column(Modifier.fillMaxWidth().padding(14.dp)) {
                             Text(doc.name, color = MainText, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                             Text("${doc.category} • ${doc.text.length} karakter", color = Accent, fontSize = 13.sp)
