@@ -44,7 +44,7 @@ private val MainText = Color(0xFFF8F4FF)
 private val Muted = Color(0xFFC9BED8)
 private val Categories = listOf("Anatomi", "Fisiologi", "Patologi", "Massage", "Shiatsu", "Meridian", "Refleksi")
 
-data class SourceDoc(val name: String, val category: String, val text: String, val file: File)
+data class SourceDoc(val name: String, val category: String, val text: String, val file: File, val relativePath: String = name, val chapter: String = "")
 data class Evidence(val doc: SourceDoc, val excerpt: String, val score: Int)
 
 class MainActivity : ComponentActivity() {
@@ -72,13 +72,16 @@ private fun categoryFor(name: String, text: String): String {
     }
 }
 
-private fun ensureBundledDocs(context: Context) {
-    val folder = File(context.filesDir, "library").apply { mkdirs() }
-    runCatching {
-        context.assets.list("library")?.forEach { assetName ->
-            val target = File(folder, assetName)
-            if (!target.exists()) {
-                context.assets.open("library/$assetName").use { input ->
+private fun copyAssetTree(context: Context, assetPath: String, target: File) {
+    val children = context.assets.list(assetPath).orEmpty()
+    if (children.isNotEmpty()) {
+        if (!target.exists()) target.mkdirs()
+        children.forEach { child -> copyAssetTree(context, "$assetPath/$child", File(target, child)) }
+    } else {
+        if (!target.exists()) {
+            target.parentFile?.mkdirs()
+            runCatching {
+                context.assets.open(assetPath).use { input ->
                     target.outputStream().use { output -> input.copyTo(output) }
                 }
             }
@@ -86,13 +89,41 @@ private fun ensureBundledDocs(context: Context) {
     }
 }
 
-private fun loadDocs(context: Context): List<SourceDoc> =
-    File(context.filesDir, "library").listFiles()?.filter { it.isFile && it.extension.equals("txt", true) }
-        ?.map { f ->
-            val body = runCatching { f.readText(Charsets.UTF_8) }.getOrDefault("")
-            SourceDoc(f.name, categoryFor(f.name, body), body, f)
-        }?.sortedBy { it.name.lowercase(Locale.ROOT) } ?: emptyList()
+private fun ensureBundledDocs(context: Context) {
+    val folder = File(context.filesDir, "library").apply { mkdirs() }
+    copyAssetTree(context, "library", folder)
+}
 
+private fun categoryFromPath(relative: String, name: String, text: String): String {
+    val first = relative.substringBefore('/').lowercase(Locale.ROOT)
+    val known = mapOf(
+        "01 anatomi" to "Anatomi", "anatomi" to "Anatomi",
+        "02 fisiologi" to "Fisiologi", "fisiologi" to "Fisiologi",
+        "03 patologi" to "Patologi", "patologi" to "Patologi",
+        "04 massage" to "Massage", "massage" to "Massage",
+        "05 shiatsu" to "Shiatsu", "shiatsu" to "Shiatsu",
+        "06 meridian" to "Meridian", "meridian" to "Meridian",
+        "07 refleksi" to "Refleksi", "refleksi" to "Refleksi"
+    )
+    return known[first] ?: categoryFor(name, text)
+}
+
+private fun loadDocs(context: Context): List<SourceDoc> {
+    val root = File(context.filesDir, "library")
+    if (!root.exists()) return emptyList()
+    return root.walkTopDown()
+        .filter { it.isFile && it.extension.equals("txt", true) }
+        .mapNotNull { file ->
+            val body = runCatching { file.readText(Charsets.UTF_8) }.getOrDefault("")
+            val relative = file.relativeTo(root).invariantSeparatorsPath
+            val parent = file.parentFile?.relativeTo(root)?.invariantSeparatorsPath.orEmpty()
+            val category = categoryFromPath(relative, file.name, body)
+            val chapter = parent.substringAfter('/', "").replace('/', ' ').replace('_', ' ')
+            SourceDoc(file.nameWithoutExtension.replace('_', ' '), category, body, file, relative, chapter)
+        }
+        .sortedWith(compareBy<SourceDoc> { it.category }.thenBy { it.relativePath.lowercase(Locale.ROOT) })
+        .toList()
+}
 private fun importText(context: Context, uri: Uri): String {
     val name = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
         ?.use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: "Materi.txt"
@@ -197,7 +228,7 @@ private fun LibraryPage(docs: List<SourceDoc>, onImport: () -> Unit) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Button(onClick = { opened = null }) { Text("Kembali ke daftar materi") }
             Text(opened!!.name, color = MainText, fontSize = 23.sp, fontWeight = FontWeight.Bold)
-            Text("Kategori: ${opened!!.category}", color = Accent, fontSize = 14.sp)
+            Text("Kategori: ${opened!!.category}" + if (opened!!.chapter.isNotBlank()) " • Bab: ${opened!!.chapter}" else "", color = Accent, fontSize = 14.sp)
             Text(opened!!.text, color = MainText, fontSize = 16.sp, lineHeight = 25.sp,
                 modifier = Modifier.semantics { contentDescription = "Isi materi ${opened!!.name}" })
         }
@@ -226,11 +257,11 @@ private fun LibraryPage(docs: List<SourceDoc>, onImport: () -> Unit) {
             InfoCard("Belum ada materi", "Tekan Impor materi TXT untuk menambahkan buku atau catatan. Kategori ditentukan otomatis dari nama dan isi berkas; kamu tetap bisa mencari seluruh koleksi.")
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 20.dp)) {
-                items(visible, key = { it.file.name }) { doc ->
+                items(visible, key = { it.relativePath }) { doc ->
                     Card(onClick = { opened = doc }, colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(14.dp)) {
                         Column(Modifier.fillMaxWidth().padding(14.dp)) {
                             Text(doc.name, color = MainText, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                            Text("${doc.category} • ${doc.text.length} karakter", color = Accent, fontSize = 13.sp)
+                            Text("${doc.category}" + if (doc.chapter.isNotBlank()) " • ${doc.chapter}" else "" + " • ${doc.text.length} karakter", color = Accent, fontSize = 13.sp)
                             Text(doc.text.take(280).replace(Regex("\\s+"), " ") + if (doc.text.length > 280) "…" else "",
                                 color = Muted, fontSize = 14.sp, lineHeight = 20.sp)
                         }
