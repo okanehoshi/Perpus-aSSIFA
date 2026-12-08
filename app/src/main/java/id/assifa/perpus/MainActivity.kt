@@ -72,6 +72,20 @@ private fun categoryFor(name: String, text: String): String {
     }
 }
 
+private fun ensureBundledDocs(context: Context) {
+    val folder = File(context.filesDir, "library").apply { mkdirs() }
+    runCatching {
+        context.assets.list("library")?.forEach { assetName ->
+            val target = File(folder, assetName)
+            if (!target.exists()) {
+                context.assets.open("library/$assetName").use { input ->
+                    target.outputStream().use { output -> input.copyTo(output) }
+                }
+            }
+        }
+    }
+}
+
 private fun loadDocs(context: Context): List<SourceDoc> =
     File(context.filesDir, "library").listFiles()?.filter { it.isFile && it.extension.equals("txt", true) }
         ?.map { f ->
@@ -118,7 +132,7 @@ private fun findEvidence(query: String, docs: List<SourceDoc>): List<Evidence> {
 @Composable
 private fun PerpusAssifaApp() {
     val context = LocalContext.current
-    var docs by remember { mutableStateOf(loadDocs(context)) }
+    ensureBundledDocs(context)\n    var docs by remember { mutableStateOf(loadDocs(context)) }
     val pager = rememberPagerState(pageCount = { 2 })
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
