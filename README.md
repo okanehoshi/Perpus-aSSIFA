@@ -28,3 +28,5 @@ GitHub Actions menjalankan build debug setiap ada push ke `main`, pull request, 
 3. Bangun pencarian lokal yang menampilkan sumber.
 4. Hubungkan analisis keluhan dengan materi yang ditemukan, termasuk batasan dan tanda bahaya.
 5. Uji TalkBack, navigasi, serta perilaku geser di perangkat nyata.
+
+Initial Android project scaffold committed. CI build is the next verification gate.
