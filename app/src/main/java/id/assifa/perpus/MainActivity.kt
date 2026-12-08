@@ -192,7 +192,17 @@ private fun LibraryPage(docs: List<SourceDoc>, onImport: () -> Unit) {
     var selected by remember { mutableStateOf("Semua") }
     var query by remember { mutableStateOf("") }
     var opened by remember { mutableStateOf<SourceDoc?>(null) }
-    if (opened != null) {\n        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {\n            Button(onClick = { opened = null }) { Text("Kembali ke daftar materi") }\n            Text(opened!!.name, color = MainText, fontSize = 23.sp, fontWeight = FontWeight.Bold)\n            Text("Kategori: ${opened!!.category}", color = Accent, fontSize = 14.sp)\n            Text(opened!!.text, color = MainText, fontSize = 16.sp, lineHeight = 25.sp, modifier = Modifier.semantics { contentDescription = "Isi materi ${opened!!.name}" })\n        }\n        return\n    }\n    val visible = docs.filter { (selected == "Semua" || it.category == selected) &&
+    if (opened != null) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Button(onClick = { opened = null }) { Text("Kembali ke daftar materi") }
+            Text(opened!!.name, color = MainText, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+            Text("Kategori: ${opened!!.category}", color = Accent, fontSize = 14.sp)
+            Text(opened!!.text, color = MainText, fontSize = 16.sp, lineHeight = 25.sp,
+                modifier = Modifier.semantics { contentDescription = "Isi materi ${opened!!.name}" })
+        }
+        return
+    }
+    val visible = docs.filter { (selected == "Semua" || it.category == selected) &&
         (query.isBlank() || it.name.contains(query, true) || it.text.contains(query, true)) }
     Column(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
