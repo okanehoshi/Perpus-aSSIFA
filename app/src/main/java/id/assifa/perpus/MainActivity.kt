@@ -12,6 +12,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -190,8 +191,8 @@ private fun LibraryPage(docs: List<SourceDoc>, onImport: () -> Unit) {
         Text("Berkas teks tersimpan lokal: ${docs.size}", color = Muted, fontSize = 14.sp)
         OutlinedTextField(value = query, onValueChange = { query = it }, modifier = Modifier.fillMaxWidth(),
             label = { Text("Cari judul atau isi materi") }, singleLine = true)
-        Row(Modifier.fillMaxWidth().horizontalScrollCompat(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            (listOf("Semua") + Categories).forEach { cat ->
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(listOf("Semua") + Categories) { cat ->
                 FilterChip(selected = selected == cat, onClick = { selected = cat }, label = { Text(cat) })
             }
         }
