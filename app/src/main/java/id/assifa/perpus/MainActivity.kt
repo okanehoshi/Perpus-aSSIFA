@@ -1,207 +1,225 @@
 package id.assifa.perpus
 
+import android.content.Context
+import android.net.Uri
 import android.os.Bundle
+import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Book
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.io.File
+import java.util.Locale
 
 private val Ink = Color(0xFF171222)
 private val Panel = Color(0xFF251B35)
 private val Accent = Color(0xFFB78CFF)
 private val MainText = Color(0xFFF8F4FF)
 private val Muted = Color(0xFFC9BED8)
+private val Categories = listOf("Anatomi", "Fisiologi", "Patologi", "Massage", "Shiatsu", "Meridian", "Refleksi")
+
+data class SourceDoc(val name: String, val category: String, val text: String, val file: File)
+data class Evidence(val doc: SourceDoc, val excerpt: String, val score: Int)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(
-                background = Ink,
-                surface = Panel,
-                primary = Accent,
-                onBackground = MainText,
-                onSurface = MainText,
-                onPrimary = Ink
-            )) {
-                Surface(modifier = Modifier.fillMaxSize(), color = Ink) {
-                    PerpusAssifaApp()
+                background = Ink, surface = Panel, primary = Accent,
+                onBackground = MainText, onSurface = MainText, onPrimary = Ink
+            )) { Surface(Modifier.fillMaxSize(), color = Ink) { PerpusAssifaApp() } }
+        }
+    }
+}
+
+private fun categoryFor(name: String, text: String): String {
+    val s = (name + " " + text.take(1500)).lowercase(Locale.ROOT)
+    return when {
+        listOf("patologi", "penyakit", "cedera", "kelainan", "klinis").any { it in s } -> "Patologi"
+        listOf("fisiologi", "hormon", "metabolisme", "sistem saraf").any { it in s } -> "Fisiologi"
+        listOf("shiatsu", "tsubo").any { it in s } -> "Shiatsu"
+        listOf("meridian", "akupresur", "qi").any { it in s } -> "Meridian"
+        listOf("refleksi", "reflexology").any { it in s } -> "Refleksi"
+        listOf("massage", "pijat", "sport massage").any { it in s } -> "Massage"
+        else -> "Anatomi"
+    }
+}
+
+private fun loadDocs(context: Context): List<SourceDoc> =
+    File(context.filesDir, "library").listFiles()?.filter { it.isFile && it.extension.equals("txt", true) }
+        ?.map { f ->
+            val body = runCatching { f.readText(Charsets.UTF_8) }.getOrDefault("")
+            SourceDoc(f.name, categoryFor(f.name, body), body, f)
+        }?.sortedBy { it.name.lowercase(Locale.ROOT) } ?: emptyList()
+
+private fun importText(context: Context, uri: Uri): String {
+    val name = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+        ?.use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: "Materi.txt"
+    val raw = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+        ?: error("Berkas tidak dapat dibaca")
+    require(raw.isNotBlank()) { "Berkas kosong." }
+    val folder = File(context.filesDir, "library").apply { mkdirs() }
+    val safe = name.replace(Regex("[^A-Za-z0-9._-]"), "_").let { if (it.endsWith(".txt", true)) it else "$it.txt" }
+    var target = File(folder, safe)
+    var n = 2
+    while (target.exists()) { target = File(folder, "${safe.substringBeforeLast(".txt")}_$n.txt"); n++ }
+    target.writeText(raw, Charsets.UTF_8)
+    return target.name
+}
+
+private fun terms(text: String): List<String> =
+    Regex("[\\p{L}\\p{N}]{3,}").findAll(text.lowercase(Locale.ROOT)).map { it.value }.distinct().toList()
+
+private fun findEvidence(query: String, docs: List<SourceDoc>): List<Evidence> {
+    val q = terms(query).toSet()
+    if (q.isEmpty()) return emptyList()
+    return docs.mapNotNull { doc ->
+        val body = doc.text
+        val words = terms(body).toSet()
+        val score = q.count { it in words }
+        if (score == 0) null else {
+            val lower = body.lowercase(Locale.ROOT)
+            val first = q.map { lower.indexOf(it) }.filter { it >= 0 }.minOrNull() ?: 0
+            val start = (first - 240).coerceAtLeast(0)
+            val end = (first + 650).coerceAtMost(body.length)
+            Evidence(doc, body.substring(start, end).replace(Regex("\\s+"), " ").trim(), score)
+        }
+    }.sortedWith(compareByDescending<Evidence> { it.score }.thenBy { it.doc.name }).take(5)
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun PerpusAssifaApp() {
+    val context = LocalContext.current
+    var docs by remember { mutableStateOf(loadDocs(context)) }
+    val pager = rememberPagerState(pageCount = { 2 })
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            val result = runCatching { importText(context, uri) }
+            docs = loadDocs(context)
+            result.onFailure { errorMessage = it.message ?: "Gagal mengimpor berkas." }
+            result.onSuccess { errorMessage = "Materi berhasil ditambahkan: $it" }
+        }
+    }
+    Column(Modifier.fillMaxSize().background(Ink)) {
+        Text("PERPUS ASSIFA", Modifier.padding(start = 22.dp, top = 22.dp, bottom = 10.dp),
+            color = MainText, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+        HorizontalPager(state = pager, modifier = Modifier.weight(1f), beyondViewportPageCount = 1) { page ->
+            if (page == 0) DiagnosisPage(docs) else LibraryPage(docs, onImport = { picker.launch(arrayOf("text/plain")) })
+        }
+        Text("Geser ke kiri: Perpustakaan. Geser ke kanan: Analisis.",
+            Modifier.fillMaxWidth().padding(12.dp), color = Muted, fontSize = 13.sp)
+    }
+}
+
+private var errorMessage by mutableStateOf<String?>(null)
+
+@Composable
+private fun DiagnosisPage(docs: List<SourceDoc>) {
+    var complaint by remember { mutableStateOf("") }
+    var results by remember { mutableStateOf<List<Evidence>?>(null) }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Text("Analisis keluhan", color = MainText, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+        Text("Masukkan keluhan dan lokasi tubuh. Aplikasi mencari kecocokan pada materi teks yang tersimpan di perangkat. Analisis ini untuk pembelajaran, bukan diagnosis medis.", color = Muted, fontSize = 15.sp)
+        OutlinedTextField(value = complaint, onValueChange = { complaint = it; results = null },
+            modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Kolom keluhan pasien" },
+            label = { Text("Keluhan pasien") }, placeholder = { Text("Contoh: nyeri bahu saat mengangkat lengan") }, minLines = 3)
+        Button(onClick = { results = findEvidence(complaint, docs) }, enabled = complaint.isNotBlank(),
+            modifier = Modifier.fillMaxWidth()) {
+            Icon(Icons.Default.Search, contentDescription = null); Spacer(Modifier.width(8.dp)); Text("Cari bukti dalam buku")
+        }
+        if (docs.isEmpty()) {
+            InfoCard("Perpustakaan masih kosong", "Impor berkas .TXT melalui halaman Perpustakaan. Untuk PDF, salin atau ekspor teksnya menjadi .TXT terlebih dahulu. Pencarian berjalan sepenuhnya di perangkat.")
+        }
+        results?.let { found ->
+            if (found.isEmpty()) InfoCard("Belum ditemukan kecocokan", "Tidak ada istilah keluhan yang cocok dengan materi tersimpan. Coba gunakan istilah anatomi atau nama bagian tubuh. Sistem tidak akan mengarang kesimpulan tanpa sumber.")
+            else {
+                InfoCard("Ringkasan hasil pencarian", "Ditemukan ${found.size} bagian materi yang memiliki istilah terkait. Ini adalah kecocokan kata, bukan penetapan diagnosis atau bukti bahwa kondisi pasien pasti sama.")
+                found.forEachIndexed { i, item ->
+                    InfoCard("Sumber ${i + 1}: ${item.doc.name}", "Kategori: ${item.doc.category}. Kecocokan istilah: ${item.score}.\n\n${item.excerpt}")
+                }
+            }
+        }
+        InfoCard("Batas keselamatan", "Jangan gunakan hasil ini untuk menetapkan diagnosis, menentukan titik terapi, atau melakukan manipulasi. Hentikan tindakan dan rujuk ke tenaga medis bila ada kelemahan mendadak, baal progresif, nyeri dada, sesak, demam tinggi, trauma berat, atau gangguan berkemih/buang air besar.")
+        errorMessage?.let { InfoCard("Informasi", it) }
+    }
+}
+
+@Composable
+private fun LibraryPage(docs: List<SourceDoc>, onImport: () -> Unit) {
+    var selected by remember { mutableStateOf("Semua") }
+    var query by remember { mutableStateOf("") }
+    val visible = docs.filter { (selected == "Semua" || it.category == selected) &&
+        (query.isBlank() || it.name.contains(query, true) || it.text.contains(query, true)) }
+    Column(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.Book, contentDescription = "Ikon perpustakaan", tint = Accent)
+            Spacer(Modifier.width(10.dp))
+            Text("Perpustakaan", color = MainText, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+        }
+        Button(onClick = onImport, modifier = Modifier.fillMaxWidth()) {
+            Icon(Icons.Default.Add, contentDescription = null); Spacer(Modifier.width(8.dp)); Text("Impor materi TXT")
+        }
+        Text("Berkas teks tersimpan lokal: ${docs.size}", color = Muted, fontSize = 14.sp)
+        OutlinedTextField(value = query, onValueChange = { query = it }, modifier = Modifier.fillMaxWidth(),
+            label = { Text("Cari judul atau isi materi") }, singleLine = true)
+        Row(Modifier.fillMaxWidth().horizontalScrollCompat(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            (listOf("Semua") + Categories).forEach { cat ->
+                FilterChip(selected = selected == cat, onClick = { selected = cat }, label = { Text(cat) })
+            }
+        }
+        if (visible.isEmpty()) {
+            InfoCard("Belum ada materi", "Tekan Impor materi TXT untuk menambahkan buku atau catatan. Kategori ditentukan otomatis dari nama dan isi berkas; kamu tetap bisa mencari seluruh koleksi.")
+        } else {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 20.dp)) {
+                items(visible, key = { it.file.name }) { doc ->
+                    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(14.dp)) {
+                        Column(Modifier.fillMaxWidth().padding(14.dp)) {
+                            Text(doc.name, color = MainText, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                            Text("${doc.category} • ${doc.text.length} karakter", color = Accent, fontSize = 13.sp)
+                            Text(doc.text.take(280).replace(Regex("\\s+"), " ") + if (doc.text.length > 280) "…" else "",
+                                color = Muted, fontSize = 14.sp, lineHeight = 20.sp)
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun PerpusAssifaApp() {
-    val pagerState = rememberPagerState(pageCount = { 2 })
-    Column(Modifier.fillMaxSize().background(Ink)) {
-        Text(
-            text = "PERPUS ASSIFA",
-            modifier = Modifier.padding(start = 22.dp, top = 24.dp, bottom = 14.dp),
-            color = MainText,
-            fontSize = 22.sp,
-            fontWeight = FontWeight.Bold
-        )
-        HorizontalPager(
-            state = pagerState,
-            modifier = Modifier.weight(1f),
-            beyondViewportPageCount = 1
-        ) { page ->
-            if (page == 0) DiagnosisPage() else LibraryPage()
-        }
-        Row(
-            Modifier.fillMaxWidth().padding(16.dp),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text("Geser ke kiri: Perpustakaan  •  Geser ke kanan: Diagnosis",
-                color = Muted, fontSize = 12.sp)
-        }
-    }
-}
-
-@Composable
-private fun DiagnosisPage() {
-    var complaint by rememberSaveable { mutableStateOf("") }
-    var submitted by rememberSaveable { mutableStateOf(false) }
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Diagnosis", color = MainText, fontSize = 25.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.weight(1f))
-            Icon(Icons.Default.Search, contentDescription = "Pencarian analisis keluhan", tint = Accent)
-        }
-        Text(
-            "Tuliskan keluhan dan lokasi nyeri pasien. Sistem akan mencocokkan keluhan dengan materi buku yang sudah dimasukkan.",
-            color = Muted, fontSize = 15.sp
-        )
-        OutlinedTextField(
-            value = complaint,
-            onValueChange = { complaint = it; submitted = false },
-            modifier = Modifier.fillMaxWidth().semantics {
-                contentDescription = "Kolom keluhan pasien. Contoh: nyeri bahu kanan saat mengangkat lengan."
-            },
-            label = { Text("Keluhan pasien") },
-            placeholder = { Text("Contoh: nyeri leher menjalar ke bahu kanan") },
-            minLines = 3
-        )
-        Button(
-            onClick = { submitted = complaint.isNotBlank() },
-            modifier = Modifier.fillMaxWidth(),
-            enabled = complaint.isNotBlank()
-        ) {
-            Icon(Icons.Default.Search, contentDescription = null)
-            Spacer(Modifier.width(8.dp))
-            Text("Analisis keluhan")
-        }
-        if (submitted) {
-            InfoCard(
-                title = "Materi sumber belum tersedia",
-                body = "Keluhan sudah dicatat: “$complaint”. Namun, isi buku belum tersedia di aplikasi. Karena itu sistem belum boleh menyimpulkan otot, saraf, kondisi, titik refleksi, atau teknik terapi. Masukkan koleksi buku terlebih dahulu agar analisis memiliki sumber yang dapat diperiksa."
-            )
-        } else {
-            InfoCard(
-                title = "Cara kerja analisis",
-                body = "Hasil akan dibuat singkat: kemungkinan struktur anatomi yang terlibat, penjelasan istilah medis, dugaan kondisi (bukan diagnosis pasti), pilihan penanganan yang didukung buku, serta tanda bahaya untuk rujukan."
-            )
-        }
-        Spacer(Modifier.height(18.dp))
-    }
-}
-
-@Composable
-private fun LibraryPage() {
-    val categories = listOf(
-        "Anatomi", "Fisiologi", "Refleksi", "Shiatsu",
-        "Meridian", "Massage", "Patologi"
-    )
-    var selected by rememberSaveable { mutableStateOf("") }
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Default.Book, contentDescription = "Perpustakaan buku", tint = Accent)
-            Spacer(Modifier.width(12.dp))
-            Text("Perpustakaan", color = MainText, fontSize = 25.sp, fontWeight = FontWeight.Bold)
-        }
-        Text("Pilih kategori materi.", color = Muted, fontSize = 15.sp)
-        categories.forEach { category ->
-            Card(
-                onClick = { selected = category },
-                modifier = Modifier.fillMaxWidth().semantics {
-                    contentDescription = "Kategori $category"
-                },
-                colors = CardDefaults.cardColors(containerColor = Panel),
-                shape = RoundedCornerShape(14.dp)
-            ) {
-                Text(category, modifier = Modifier.padding(20.dp),
-                    color = MainText, fontSize = 18.sp, fontWeight = FontWeight.Medium)
-            }
-        }
-        if (selected.isNotEmpty()) {
-            InfoCard(
-                title = selected,
-                body = "Belum ada dokumen dalam kategori ini. Setelah berkas buku dimasukkan, daftar judul dan pembaca materi akan ditampilkan di sini."
-            )
-        }
-        Spacer(Modifier.height(18.dp))
-    }
-}
-
 @Composable
 private fun InfoCard(title: String, body: String) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = Panel),
-        shape = RoundedCornerShape(16.dp)
-    ) {
-        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(title, color = Accent, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-            Text(body, color = MainText, fontSize = 15.sp, lineHeight = 22.sp)
+    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            Text(title, color = Accent, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Text(body, color = MainText, fontSize = 14.sp, lineHeight = 21.sp)
         }
     }
 }
